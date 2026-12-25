@@ -1,0 +1,173 @@
+C51 COMPILER V9.60.7.0   MAIN                                                              12/15/2026 14:31:00 PAGE 1   
+
+
+C51 COMPILER V9.60.7.0, COMPILATION OF MODULE MAIN
+OBJECT MODULE PLACED IN .\Objects\main.obj
+COMPILER INVOKED BY: C:\Keil_v5\C51\BIN\C51.EXE main.c OPTIMIZE(8,SPEED) BROWSE DEBUG OBJECTEXTEND PRINT(.\Listings\main
+                    -.lst) TABS(2) OBJECT(.\Objects\main.obj)
+
+line level    source
+
+   1          #include <reg51.h>
+   2          
+   3          // I2C Pins
+   4          sbit SDA = P2^0;
+   5          sbit SCL = P2^1;
+   6          
+   7          // SPI Pins
+   8          sbit SPI_MOSI = P1^0;
+   9          sbit SPI_CLK  = P1^1;
+  10          sbit SPI_CS   = P1^2;
+  11          
+  12          void delay_ms(unsigned int ms) {
+  13   1          unsigned int i, j;
+  14   1          for(i = 0; i < ms; i++)
+  15   1              for(j = 0; j < 112; j++);
+  16   1      }
+  17          
+  18          // --- UART (For ESP8266 HTTP AT Commands) ---
+  19          void UART_Init() {
+  20   1          TMOD |= 0x20; // Timer 1 Mode 2
+  21   1          TH1 = 0xFD;   // 9600 Baud @ 11.0592MHz
+  22   1          SCON = 0x50;
+  23   1          TR1 = 1;
+  24   1      }
+  25          
+  26          void UART_SendString(char *str) {
+  27   1          while(*str) {
+  28   2              SBUF = *str++;
+  29   2              while(TI == 0);
+  30   2              TI = 0;
+  31   2          }
+  32   1      }
+  33          
+  34          void UART_SendNumber(unsigned char num) {
+  35   1          if (num >= 100) {
+  36   2              UART_SendString("1");
+  37   2              num %= 100;
+  38   2          }
+  39   1          SBUF = (num / 10) + '0';
+  40   1          while(TI == 0); TI = 0;
+  41   1          SBUF = (num % 10) + '0';
+  42   1          while(TI == 0); TI = 0;
+  43   1      }
+  44          
+  45          // --- SPI (For MAX7219 Display) ---
+  46          void SPI_Write(unsigned char reg, unsigned char dat) {
+  47   1          unsigned char i;
+  48   1          SPI_CS = 0;
+  49   1          for(i = 0; i < 8; i++) {
+  50   2              SPI_MOSI = (reg & 0x80) ? 1 : 0;
+  51   2              SPI_CLK = 1; SPI_CLK = 0;
+  52   2              reg <<= 1;
+  53   2          }
+  54   1          for(i = 0; i < 8; i++) {
+C51 COMPILER V9.60.7.0   MAIN                                                              12/15/2026 14:31:00 PAGE 2   
+
+  55   2              SPI_MOSI = (dat & 0x80) ? 1 : 0;
+  56   2              SPI_CLK = 1; SPI_CLK = 0;
+  57   2              dat <<= 1;
+  58   2          }
+  59   1          SPI_CS = 1;
+  60   1      }
+  61          
+  62          void MAX7219_Init() {
+  63   1          SPI_Write(0x09, 0xFF); // Decode mode for all digits
+  64   1          SPI_Write(0x0A, 0x0F); // Max brightness
+  65   1          SPI_Write(0x0B, 0x01); // Scan limit: 2 digits
+  66   1          SPI_Write(0x0C, 0x01); // Normal operation
+  67   1      }
+  68          
+  69          // --- I2C (For DS1621 Temperature Sensor) ---
+  70          void I2C_Start() { SDA = 1; SCL = 1; SDA = 0; SCL = 0; }
+  71          void I2C_Stop()  { SDA = 0; SCL = 1; SDA = 1; }
+  72          
+  73          void I2C_Write(unsigned char dat) {
+  74   1          unsigned char i;
+  75   1          for(i = 0; i < 8; i++) {
+  76   2              SDA = (dat & 0x80) ? 1 : 0;
+  77   2              SCL = 1; SCL = 0;
+  78   2              dat <<= 1;
+  79   2          }
+  80   1          SDA = 1; SCL = 1; SCL = 0; // ACK clock
+  81   1      }
+  82          
+  83          unsigned char I2C_Read_NACK() {
+  84   1          unsigned char i, dat = 0;
+  85   1          SDA = 1;
+  86   1          for(i = 0; i < 8; i++) {
+  87   2              dat <<= 1;
+  88   2              SCL = 1;
+  89   2              if(SDA) dat |= 1;
+  90   2              SCL = 0;
+  91   2          }
+  92   1          SDA = 1; SCL = 1; SCL = 0; // NACK clock
+  93   1          return dat;
+  94   1      }
+  95          
+  96          void DS1621_Init() {
+  97   1          I2C_Start();
+  98   1          I2C_Write(0x90); // DS1621 Write Address
+  99   1          I2C_Write(0xEE); // Start Temperature Conversion
+ 100   1          I2C_Stop();
+ 101   1      }
+ 102          
+ 103          unsigned char DS1621_ReadTemp() {
+ 104   1          unsigned char temp;
+ 105   1          I2C_Start();
+ 106   1          I2C_Write(0x90); // Write Address
+ 107   1          I2C_Write(0xAA); // Read Temperature Command
+ 108   1          I2C_Start();     // Repeated Start
+ 109   1          I2C_Write(0x91); // Read Address
+ 110   1          temp = I2C_Read_NACK();
+ 111   1          I2C_Stop();
+ 112   1          return temp;
+ 113   1      }
+ 114          
+ 115          // --- HTTP Payload Builder (Zero Extra RAM) ---
+ 116          void Send_HTTP_Request(unsigned char temp) {
+C51 COMPILER V9.60.7.0   MAIN                                                              12/15/2026 14:31:00 PAGE 3   
+
+ 117   1          UART_SendString("AT+CIPSTART=\"TCP\",\"https://thingspeak.com\",80\r\n");
+ 118   1          delay_ms(200);
+ 119   1          
+ 120   1          // Payload length is 41 bytes for 2-digit temp (42 if temp >= 100)
+ 121   1          if (temp >= 100)
+ 122   1              UART_SendString("AT+CIPSEND=42\r\n");
+ 123   1          else
+ 124   1              UART_SendString("AT+CIPSEND=41\r\n");
+ 125   1          delay_ms(100);
+ 126   1          
+ 127   1          UART_SendString("GET /update?api_key=DEMO123&field1=");
+ 128   1          UART_SendNumber(temp);
+ 129   1          UART_SendString("\r\n");
+ 130   1      }
+ 131          
+ 132          void main() {
+ 133   1          unsigned char temp;
+ 134   1          UART_Init();
+ 135   1          MAX7219_Init();
+ 136   1          DS1621_Init();
+ 137   1          
+ 138   1          while(1) {
+ 139   2              temp = DS1621_ReadTemp();         // 1. I2C Read
+ 140   2              SPI_Write(0x01, temp % 10);       // 2. SPI Display Ones
+ 141   2              SPI_Write(0x02, temp / 10);       // 2. SPI Display Tens
+ 142   2              Send_HTTP_Request(temp);          // 3. HTTP Transmit
+ 143   2              delay_ms(1000);
+ 144   2          }
+ 145   1      }
+
+
+MODULE INFORMATION:   STATIC OVERLAYABLE
+   CODE SIZE        =    461    ----
+   CONSTANT SIZE    =    121    ----
+   XDATA SIZE       =   ----    ----
+   PDATA SIZE       =   ----    ----
+   DATA SIZE        =   ----       5
+   IDATA SIZE       =   ----    ----
+   BIT SIZE         =   ----    ----
+END OF MODULE INFORMATION.
+
+
+C51 COMPILATION COMPLETE.  0 WARNING(S),  0 ERROR(S)

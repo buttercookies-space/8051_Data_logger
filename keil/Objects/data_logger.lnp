@@ -1,0 +1,4 @@
+".\Objects\STARTUP.obj",
+".\Objects\main.obj" 
+TO ".\Objects\data_logger" 
+PRINT(".\Listings\data_logger.m51")
